@@ -51,6 +51,8 @@
       <span class="k">Rank by</span>
       <select id="sort" class="sel bare">
         <option value="score">Score</option>
+        <option value="build">Strongest build</option>
+        <option value="seen">Last online</option>
         <option value="operators">Operators</option>
         <option value="potentials">Potentials</option>
         <option value="masteries">Masteries</option>
@@ -64,6 +66,22 @@
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 16 4 4 4-4"/><path d="M7 20V4"/><path d="M11 4h10"/><path d="M11 8h7"/><path d="M11 12h4"/></svg>
       <span class="v" id="dirLabel">High to low</span>
     </button>
+    <button class="btn" id="supportOnly" type="button" data-on="0" aria-pressed="false" title="Only players running this operator as one of their 3 support units">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/></svg>
+      <span class="v">On support</span>
+    </button>
+    <label class="btn" style="padding-right:.3rem">
+      <span class="k">Server</span>
+      <select id="server" class="sel bare">
+        <option value="">All</option>
+        <option value="EN">EN</option>
+        <option value="JP">JP</option>
+        <option value="KR">KR</option>
+        <option value="CN">CN</option>
+        <option value="TW">TW</option>
+        <option value="BILI">BILI</option>
+      </select>
+    </label>
     <label class="btn" style="padding-right:.3rem">
       <span class="k">Scan</span>
       <select id="cap" class="sel bare">
@@ -72,13 +90,6 @@
         <option value="400">First 400</option>
         <option value="1000">First 1,000</option>
         <option value="3000">First 3,000</option>
-      </select>
-    </label>
-    <label class="btn" style="padding-right:.3rem;margin-left:auto">
-      <span class="k">Order matches</span>
-      <select id="order" class="sel bare">
-        <option value="rank">As ranked</option>
-        <option value="build">Strongest build first</option>
       </select>
     </label>
   </div>
@@ -119,11 +130,8 @@
       <div class="fs">
         <span class="kicker">Promotion &amp; level</span>
         <div class="seg" id="elite"></div>
-        <div class="pair">
-          <select class="sel" id="levelSel" disabled><option value="1">Any level</option></select>
-          <div class="field" style="height:36px;padding:0 .5rem">
-            <input id="levelNum" type="number" min="1" value="1" disabled style="font-family:var(--font-display);font-weight:600" aria-label="Minimum level">
-          </div>
+        <div class="field" style="height:36px;padding:0 .6rem">
+          <input id="levelNum" type="number" min="1" max="90" value="1" disabled style="font-family:var(--font-display);font-weight:600" aria-label="Minimum level">
         </div>
         <span class="hint" id="levelHint">E2 Lv1 > E1 Lv90.</span>
       </div>
@@ -137,18 +145,18 @@
       <div class="fs">
         <span class="kicker">Skill</span>
         <div class="pair">
-          <select class="sel" id="skill" disabled><option value="-1">Any skill</option></select>
+          <div class="seg" id="skill"></div>
           <select class="sel" id="skillMin" disabled aria-label="Minimum skill level"></select>
         </div>
-        <span class="hint">Levels 1–7, M1–M3.</span>
+        <span class="hint">Click again to clear.</span>
       </div>
       <div class="fs">
         <span class="kicker">Module</span>
         <div class="pair">
-          <select class="sel" id="mod" disabled><option value="">Any module</option></select>
+          <div class="seg" id="mod"></div>
           <select class="sel" id="modMin" disabled aria-label="Minimum module level"></select>
         </div>
-        <span class="hint" id="modHint">Only those with modules.</span>
+        <span class="hint">Click again to clear.</span>
       </div>
     </div>
 
@@ -177,7 +185,6 @@
   <div class="state" id="state"></div>
 
   <p class="note">
-    <b>How it works.</b>
     Candidates come from myrtle.moe's public player search. Each candidate's build is then compared against the filters.
   </p>
   <p class="note">

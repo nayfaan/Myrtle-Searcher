@@ -14,6 +14,19 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
 const norm = (s) => String(s ?? '').toLowerCase().normalize('NFD')
   .replace(/[̀-ͯ]/g, '').replace(/[’'`\-·.,()]/g, '');
 
+const COPY_ICON = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
+
+function sinceText(ts) {
+  if (!ts) return 'unknown';
+  const s = Date.now() / 1000 - ts;
+  if (s < 3600) return `${Math.max(1, Math.round(s / 60))}m ago`;
+  if (s < 86400) return `${Math.round(s / 3600)}h ago`;
+  const d = Math.round(s / 86400);
+  if (d < 30) return `${d}d ago`;
+  if (d < 365) return `${Math.round(d / 30)}mo ago`;
+  return `${(d / 365).toFixed(1)}y ago`;
+}
+
 function avatarPath(id) {
   if (!id) return '';
   if (id.includes('@')) return encodeURIComponent(id.replaceAll('@', '_'));
@@ -64,8 +77,8 @@ async function fetchBuild(uid, operatorId) {
 
 const S = {
   ops: [], byId: new Map(), opId: '', detail: null,
-  elite: null, level: 1, potential: null,
-  skillIndex: -1, skillMin: 7, moduleId: '', moduleMin: 3,
+  elite: 0, level: 1, potential: 0,
+  skillIndex: -1, skillMin: 7, moduleId: '', moduleMin: 3, modLetter: new Map(),
   running: false, abort: false, runId: 0,
 };
 
@@ -179,72 +192,57 @@ $('chosenClear').addEventListener('click', () => {
 function buildElite(op) {
   const max = op ? Math.max(0, (op.phaseMaxLevels?.length ?? 3) - 1) : 2;
   const seg = $('elite');
-  if (S.elite !== null && S.elite > max) S.elite = null;
-  seg.innerHTML = `<button type="button" data-e="" aria-pressed="${S.elite === null}">Any</button>` +
-    Array.from({ length: max + 1 }, (_, e) =>
-      `<button type="button" data-e="${e}" aria-pressed="${S.elite === e}">
-        <img src="${CDN}/textures/arts/elite_hub/elite_${e}.png" alt="" onerror="this.remove()">E${e}</button>`).join('');
+  if (S.elite > max) S.elite = max;
+  seg.innerHTML = Array.from({ length: max + 1 }, (_, e) =>
+    `<button type="button" data-e="${e}" aria-pressed="${S.elite === e}">
+      <img src="${CDN}/textures/arts/elite_hub/elite_${e}.png" alt="" onerror="this.remove()">E${e}</button>`).join('');
   seg.onclick = (ev) => {
     const b = ev.target.closest('button');
     if (!b) return;
-    S.elite = b.dataset.e === '' ? null : +b.dataset.e;
-    [...seg.children].forEach((c) => c.setAttribute('aria-pressed',
-      String((c.dataset.e === '' ? null : +c.dataset.e) === S.elite)));
-    syncLevel(); refreshActive();
+    S.elite = +b.dataset.e;
+    [...seg.children].forEach((c) => c.setAttribute('aria-pressed', String(+c.dataset.e === S.elite)));
+    syncLevel();
+    refreshActive();
   };
   syncLevel();
 }
 
+function levelMax() {
+  return S.byId.get(S.opId)?.phaseMaxLevels?.[S.elite] ?? 90;
+}
+
 function syncLevel() {
-  const op = S.byId.get(S.opId);
-  const on = S.elite !== null && !!op;
-  const sel = $('levelSel'), num = $('levelNum');
-  sel.disabled = !on; num.disabled = !on;
-  if (!on) {
-    sel.innerHTML = '<option value="1">Any level</option>';
-    num.value = 1; S.level = 1;
-    return;
-  }
-  const max = op.phaseMaxLevels?.[S.elite] ?? 90;
+  const num = $('levelNum');
+  const on = !!S.byId.get(S.opId);
+  num.disabled = !on;
+  const max = levelMax();
   num.max = max;
   S.level = Math.max(1, Math.min(max, S.level));
   num.value = S.level;
-  paintLevelOptions(max);
-  $('levelHint').textContent = `Max level at E${S.elite} is ${max}. A higher promotion always outranks a lower one.`;
+  $('levelHint').textContent = on ? `Max ${max} at E${S.elite}. E2 Lv1 > E1 Lv90.` : 'E2 Lv1 > E1 Lv90.';
 }
 
-function paintLevelOptions(max) {
-  const stops = [...new Set([1, Math.round(max / 2), max - 20, max - 10, max]
-    .filter((v) => v >= 1 && v <= max))].sort((a, b) => a - b);
-  $('levelSel').innerHTML =
-    stops.map((v) => `<option value="${v}"${v === S.level ? ' selected' : ''}>${v === 1 ? 'Lv 1+ (any)' : 'Lv ' + v + '+'}</option>`).join('') +
-    (stops.includes(S.level) ? '' : `<option value="${S.level}" selected>Lv ${S.level}+</option>`);
-}
-$('levelSel').addEventListener('change', (e) => {
-  S.level = +e.target.value || 1;
-  $('levelNum').value = S.level;
+$('levelNum').addEventListener('input', (ev) => {
+  const max = levelMax();
+  if (ev.target.value === '') { S.level = 1; refreshActive(); return; }
+  let v = Math.floor(Number(ev.target.value));
+  if (!Number.isFinite(v) || v < 1) v = 1;
+  if (v > max) { v = max; ev.target.value = String(max); }
+  S.level = v;
   refreshActive();
 });
-$('levelNum').addEventListener('input', (e) => {
-  const op = S.byId.get(S.opId);
-  const max = op?.phaseMaxLevels?.[S.elite ?? 0] ?? 90;
-  S.level = Math.max(1, Math.min(max, +e.target.value || 1));
-  paintLevelOptions(max);
-  refreshActive();
-});
+$('levelNum').addEventListener('blur', () => { $('levelNum').value = S.level; });
 
 function buildPot() {
   const seg = $('pot');
-  seg.innerHTML = `<button type="button" data-p="" aria-pressed="${S.potential === null}">Any</button>` +
-    Array.from({ length: 5 }, (_, i) => i + 1).map((p) =>
-      `<button type="button" data-p="${p}" aria-pressed="${S.potential === p}">
-        <img src="${CDN}/textures/arts/potential_hub/potential_${p}.png" alt="" onerror="this.remove()">P${p + 1}</button>`).join('');
+  seg.innerHTML = Array.from({ length: 6 }, (_, p) =>
+    `<button type="button" data-p="${p}" aria-pressed="${S.potential === p}">
+      <img src="${CDN}/textures/arts/potential_hub/potential_${p}.png" alt="" onerror="this.remove()">P${p + 1}</button>`).join('');
   seg.onclick = (ev) => {
     const b = ev.target.closest('button');
     if (!b) return;
-    S.potential = b.dataset.p === '' ? null : +b.dataset.p;
-    [...seg.children].forEach((c) => c.setAttribute('aria-pressed',
-      String((c.dataset.p === '' ? null : +c.dataset.p) === S.potential)));
+    S.potential = +b.dataset.p;
+    [...seg.children].forEach((c) => c.setAttribute('aria-pressed', String(+c.dataset.p === S.potential)));
     refreshActive();
   };
 }
@@ -252,65 +250,100 @@ function buildPot() {
 const skillName = (d, i) =>
   d?.skills?.[i]?.static?.Levels?.[0]?.name || d?.skills?.[i]?.skillId || `Skill ${i + 1}`;
 
+const pressAll = (seg, attr, value) =>
+  [...seg.querySelectorAll('button')].forEach((c) => c.setAttribute('aria-pressed', String(c.dataset[attr] === value)));
+
 function buildSkills(op, d) {
   const n = op?.skillCount ?? d?.skills?.length ?? 0;
-  const sel = $('skill');
-  sel.innerHTML = '<option value="-1">Any skill</option>' +
-    Array.from({ length: n }, (_, i) => `<option value="${i}">S${i + 1} · ${esc(skillName(d, i))}</option>`).join('');
-  sel.disabled = n === 0;
+  const seg = $('skill');
   S.skillIndex = -1;
+  seg.innerHTML = n
+    ? Array.from({ length: n }, (_, i) => {
+      const img = d?.skills?.[i]?.static?.Image;
+      return `<button type="button" data-s="${i}" aria-pressed="false" title="${esc(skillName(d, i))}">
+        ${img ? `<img src="${CDN}${img}" alt="" onerror="this.remove()">` : ''}S${i + 1}</button>`;
+    }).join('')
+    : '<span class="hint">None.</span>';
   $('skillMin').innerHTML = Array.from({ length: 10 }, (_, i) => i + 1)
-    .map((v) => `<option value="${v}"${v === 7 ? ' selected' : ''}>${v <= 7 ? 'Lv ' + v + '+' : 'M' + (v - 7)}</option>`).join('');
+    .map((v) => `<option value="${v}"${v === 7 ? ' selected' : ''}>${v <= 7 ? `Lv ${v}+` : v === 10 ? 'M3' : `M${v - 7}+`}</option>`).join('');
   S.skillMin = 7;
   $('skillMin').disabled = true;
+  seg.onclick = (ev) => {
+    const b = ev.target.closest('button');
+    if (!b) return;
+    const i = +b.dataset.s;
+    S.skillIndex = S.skillIndex === i ? -1 : i;
+    pressAll(seg, 's', S.skillIndex < 0 ? null : String(S.skillIndex));
+    $('skillMin').disabled = S.skillIndex < 0;
+    refreshActive();
+  };
 }
-$('skill').addEventListener('change', (e) => {
-  S.skillIndex = +e.target.value;
-  $('skillMin').disabled = S.skillIndex < 0;
-  refreshActive();
-});
-$('skillMin').addEventListener('change', (e) => { S.skillMin = +e.target.value; refreshActive(); });
+$('skillMin').addEventListener('change', (ev) => { S.skillMin = +ev.target.value; refreshActive(); });
 
 function buildModules(op, d) {
-  const names = new Map((d?.modules || []).map((m) => [m.uniEquipId, m.uniEquipName]));
+  const detail = new Map((d?.modules || []).map((m) => [m.uniEquipId, m]));
+  S.modLetter = new Map((op?.modules || []).map((m) => [m.uniEquipId, m.typeName2 || '']));
   const mods = (op?.modules || []).filter((m) => (m.rankCount ?? 0) > 0);
-  const sel = $('mod');
-  sel.innerHTML = '<option value="">Any module</option>' + mods.map((m) => {
-    const tag = [m.typeName1, m.typeName2].filter(Boolean).join('-');
-    return `<option value="${esc(m.uniEquipId)}">${esc(tag)} · ${esc(names.get(m.uniEquipId) || m.uniEquipId)}</option>`;
-  }).join('');
-  sel.disabled = mods.length === 0;
-  $('modHint').textContent = mods.length
-    ? `${mods.length} upgradable module${mods.length > 1 ? 's' : ''}.`
-    : 'This operator has no upgradable module.';
+  const seg = $('mod');
   S.moduleId = '';
-  $('modMin').innerHTML = [1, 2, 3].map((v) => `<option value="${v}"${v === 3 ? ' selected' : ''}>Lv ${v}+</option>`).join('');
+  seg.innerHTML = mods.length
+    ? mods.map((m) => {
+      const dm = detail.get(m.uniEquipId);
+      const tag = [m.typeName1, m.typeName2].filter(Boolean).join('-');
+      return `<button type="button" data-m="${esc(m.uniEquipId)}" aria-pressed="false" title="${esc(dm?.uniEquipName || tag)}">
+        ${dm?.image ? `<img src="${CDN}${dm.image}" alt="" onerror="this.remove()">` : ''}${esc(tag)}</button>`;
+    }).join('')
+    : '<span class="hint">None.</span>';
+  $('modMin').innerHTML = [1, 2, 3]
+    .map((v) => `<option value="${v}"${v === 3 ? ' selected' : ''}>${v === 3 ? 'Lv 3' : `Lv ${v}+`}</option>`).join('');
   S.moduleMin = 3;
   $('modMin').disabled = true;
+  seg.onclick = (ev) => {
+    const b = ev.target.closest('button');
+    if (!b) return;
+    const id = b.dataset.m;
+    S.moduleId = S.moduleId === id ? '' : id;
+    pressAll(seg, 'm', S.moduleId || null);
+    $('modMin').disabled = !S.moduleId;
+    refreshActive();
+  };
 }
-$('mod').addEventListener('change', (e) => {
-  S.moduleId = e.target.value;
-  $('modMin').disabled = !S.moduleId;
-  refreshActive();
-});
-$('modMin').addEventListener('change', (e) => { S.moduleMin = +e.target.value; refreshActive(); });
+$('modMin').addEventListener('change', (ev) => { S.moduleMin = +ev.target.value; refreshActive(); });
 
 function resetSkillMod() {
-  $('skill').innerHTML = '<option value="-1">Any skill</option>'; $('skill').disabled = true;
-  $('mod').innerHTML = '<option value="">Any module</option>'; $('mod').disabled = true;
-  $('skillMin').disabled = true; $('modMin').disabled = true;
-  S.skillIndex = -1; S.moduleId = '';
+  $('skill').innerHTML = '';
+  $('mod').innerHTML = '';
+  $('skillMin').disabled = true;
+  $('modMin').disabled = true;
+  S.skillIndex = -1;
+  S.moduleId = '';
 }
 
 $('clear').addEventListener('click', () => {
-  S.elite = null; S.level = 1; S.potential = null; S.skillIndex = -1; S.moduleId = '';
+  S.elite = 0; S.level = 1; S.potential = 0; S.skillIndex = -1; S.moduleId = '';
+  $('supportOnly').dataset.on = '0';
+  $('supportOnly').setAttribute('aria-pressed', 'false');
   buildElite(S.byId.get(S.opId) || null);
   buildPot();
-  $('skill').value = '-1'; $('skillMin').disabled = true;
-  $('mod').value = ''; $('modMin').disabled = true;
+  pressAll($('skill'), 's', null);
+  pressAll($('mod'), 'm', null);
+  $('skillMin').disabled = true;
+  $('modMin').disabled = true;
   $('q').value = '';
   refreshActive();
 });
+
+$('supportOnly').addEventListener('click', () => {
+  const b = $('supportOnly');
+  const on = b.dataset.on !== '1';
+  b.dataset.on = on ? '1' : '0';
+  b.setAttribute('aria-pressed', String(on));
+  refreshActive();
+  if (S.opId && store.has(S.opId) && !S.running) run(false);
+});
+
+$('server').addEventListener('change', () => refreshActive());
+$('sort').addEventListener('change', () => refreshActive());
 
 $('dir').addEventListener('click', () => {
   const b = $('dir');
@@ -320,10 +353,13 @@ $('dir').addEventListener('click', () => {
 
 function activeReqs() {
   const r = [];
-  if (S.elite !== null) r.push(S.level > 1 ? `E${S.elite} Lv${S.level}+` : `E${S.elite}+`);
-  if (S.potential !== null) r.push(`P${S.potential + 1}+`);
-  if (S.skillIndex >= 0) r.push(`S${S.skillIndex + 1} ${S.skillMin <= 7 ? 'Lv' + S.skillMin : 'M' + (S.skillMin - 7)}+`);
-  if (S.moduleId) r.push(`Module Lv${S.moduleMin}+`);
+  if (S.elite > 0 || S.level > 1) r.push(S.level > 1 ? `E${S.elite} Lv${S.level}+` : `E${S.elite}+`);
+  if (S.potential > 0) r.push(`P${S.potential + 1}+`);
+  if (S.skillIndex >= 0) {
+    r.push(`S${S.skillIndex + 1} ${S.skillMin <= 7 ? `Lv${S.skillMin}+` : S.skillMin === 10 ? 'M3' : `M${S.skillMin - 7}+`}`);
+  }
+  if (S.moduleId) r.push(`Mod ${S.moduleMin === 3 ? 'Lv3' : `Lv${S.moduleMin}+`}`);
+  if (supportOnly()) r.push('on support');
   return r;
 }
 function refreshActive() {
@@ -373,7 +409,18 @@ function setCacheInfo(e) {
   $('rescan').hidden = false;
 }
 
-const orderKeyNow = () => `${$('sort').value}|${$('dir').dataset.dir}|${$('q').value.trim()}`;
+const SERVER_SORTS = new Set(['score', 'operators', 'joined', 'enemies', 'potentials', 'masteries', 'modules', 'skins']);
+function serverSort() {
+  return SERVER_SORTS.has($('sort').value) ? $('sort').value : 'score';
+}
+function clientOrder() {
+  return SERVER_SORTS.has($('sort').value) ? 'rank' : $('sort').value;
+}
+
+function supportOnly() {
+  return $('supportOnly').dataset.on === '1';
+}
+const orderKeyNow = () => `${serverSort()}|${$('dir').dataset.dir}|${$('q').value.trim()}|${supportOnly() ? 'sup' : ''}`;
 
 function entryFor(opId) {
   let e = store.get(opId);
@@ -391,21 +438,27 @@ function applyFilter() {
   if (!e || !e.order.length) return false;
   const op = S.byId.get(opId);
 
+  const srv = $('server').value;
   const matches = [];
   let scanned = 0;
   for (const uid of e.order) {
     if (!e.builds.has(uid)) continue;
+    const user = e.users.get(uid);
+    if (srv && user?.server !== srv) continue;
     scanned++;
     const rec = e.builds.get(uid);
-    if (rec && passes(rec)) matches.push({ user: e.users.get(uid), rec });
+    if (rec && passes(rec)) matches.push({ user, rec });
   }
-  if ($('order').value === 'build') matches.sort((a, b) => strength(b.rec) - strength(a.rec));
+  const ord = clientOrder();
+  if (ord === 'build') matches.sort((a, b) => strength(b.rec) - strength(a.rec));
+  else if (ord === 'seen') matches.sort((a, b) => (b.user?.last_online_ts || 0) - (a.user?.last_online_ts || 0));
 
   $('cards').innerHTML = matches.slice(0, RENDER_CAP).map((f) => cardHTML(f.user, f.rec, op)).join('');
   setCount(`<b>${matches.length.toLocaleString()}</b> matched / ${scanned.toLocaleString()} scanned`);
-  const reqs = activeReqs();
-  setStatus(`${matches.length.toLocaleString()} of ${scanned.toLocaleString()} owners checked ` +
-    (reqs.length ? `meet ${reqs.join(' · ')}` : 'own this operator') +
+  const reqs = activeReqs().filter((x) => x !== 'on support');
+  const noun = supportOnly() ? 'support users' : 'owners';
+  setStatus(`${matches.length.toLocaleString()} of ${scanned.toLocaleString()} ${noun} ` +
+    (reqs.length ? `meet ${reqs.join(' · ')}` : 'checked') +
     (e.total > scanned ? ` — ${(e.total - scanned).toLocaleString()} more not scanned` : ''));
   setState(
     matches.length > RENDER_CAP
@@ -432,10 +485,11 @@ async function collectOwners(e, opId, cap, my, quiet) {
     if (S.abort || my !== S.runId) break;
     const qs = new URLSearchParams({
       has: opId, limit: '100', offset: String(offset),
-      sort: $('sort').value, dir: $('dir').dataset.dir,
+      sort: serverSort(), dir: $('dir').dataset.dir,
     });
     const q = $('q').value.trim();
     if (q) qs.set('q', q);
+    if (supportOnly()) qs.set('support', opId);
     const res = await fetch(`${API}/search?${qs}`);
     if (!res.ok) throw new Error('player search failed (HTTP ' + res.status + ')');
     const data = await res.json();
@@ -551,33 +605,73 @@ async function run(fresh) {
 }
 
 function cardHTML(u, rec, op) {
+  const handle = `${u.nickname || '—'}${u.nick_number ? '#' + u.nick_number : ''}`;
+  const href = `https://myrtle.moe/user/${encodeURIComponent(u.uid)}?tab=roster`;
   const head = `
     <img class="av" loading="lazy" src="${userAvatar(u)}" alt="" onerror="this.style.visibility='hidden'">
     <span class="body">
-      <span class="row1"><span class="nick">${esc(u.nickname || '—')}</span><span class="grade">${esc(u.grade || '')}</span></span>
-      <span class="row2"><span class="uid">${esc(u.uid)}</span><span class="srv">${esc(u.server || '')}</span></span>
-      <span class="lv">Lv ${u.level ?? '—'} · ${(u.operator_count ?? 0).toLocaleString()} ops</span>`;
-  const href = `https://myrtle.moe/user/${encodeURIComponent(u.uid)}?tab=roster`;
+      <span class="row1">
+        <a class="nick" href="${href}" target="_blank" rel="noopener">${esc(handle)}</a>
+        <span class="grade">${esc(u.grade || '')}</span>
+        <span class="srv">${esc(u.server || '')}</span>
+        <button class="copy" type="button" data-copy="${esc(handle)}" title="Copy ${esc(handle)}" aria-label="Copy ${esc(handle)}">${COPY_ICON}</button>
+      </span>
+      <span class="seen">Online ${sinceText(u.last_online_ts)}</span>`;
 
-  if (!rec) return `<a class="card" href="${href}" target="_blank" rel="noopener">${head}</span></a>`;
+  if (!rec) return `<div class="card">${head}</span></div>`;
 
   const sel = S.skillIndex;
   const skillPips = sel >= 0
     ? [{ i: sel, v: effSkill(rec, sel), hl: true }]
     : (rec.masteries || []).filter((m) => m.mastery > 0).sort((a, b) => a.index - b.index)
       .map((m) => ({ i: m.index, v: 7 + m.mastery, hl: false }));
+  const modTag = (id) => `mod${S.modLetter.get(id) ? '-' + S.modLetter.get(id) : ''}`;
   const modPips = S.moduleId
-    ? [{ lv: modLevel(rec, S.moduleId), hl: true }]
-    : (rec.modules || []).filter((m) => m.level > 0).map((m) => ({ lv: m.level, hl: false }));
+    ? [{ tag: modTag(S.moduleId), lv: modLevel(rec, S.moduleId), hl: true }]
+    : (rec.modules || []).filter((m) => m.level > 0).map((m) => ({ tag: modTag(m.id), lv: m.level, hl: false }));
+  const eliteHl = (S.elite > 0 || S.level > 1) ? ' hl' : '';
 
-  return `<a class="card" href="${href}" target="_blank" rel="noopener">${head}
+  return `<div class="card">${head}
       <span class="build">
         <img class="opav" loading="lazy" src="${avatarUrl(rec.skin_id || op.id)}" alt="" onerror="this.src='${avatarUrl(op.id)}'">
-        <span class="pip${S.elite !== null ? ' hl' : ''}"><img src="${CDN}/textures/arts/elite_hub/elite_${rec.elite ?? 0}.png" alt="" onerror="this.remove()">E${rec.elite ?? 0}</span>
-        <span class="pip${S.elite !== null ? ' hl' : ''}"><span class="lbl">lv</span>${rec.level ?? '—'}</span>
-        <span class="pip${S.potential !== null ? ' hl' : ''}"><img src="${CDN}/textures/arts/potential_hub/potential_${rec.potential ?? 0}.png" alt="" onerror="this.remove()">P${(rec.potential ?? 0) + 1}</span>
+        <span class="pip${eliteHl}"><img src="${CDN}/textures/arts/elite_hub/elite_${rec.elite ?? 0}.png" alt="" onerror="this.remove()">E${rec.elite ?? 0}</span>
+        <span class="pip${eliteHl}"><span class="lbl">lv</span>${rec.level ?? '—'}</span>
+        <span class="pip${S.potential > 0 ? ' hl' : ''}"><img src="${CDN}/textures/arts/potential_hub/potential_${rec.potential ?? 0}.png" alt="" onerror="this.remove()">P${(rec.potential ?? 0) + 1}</span>
         ${skillPips.map((s) => `<span class="pip${s.hl ? ' hl' : ''}"><span class="lbl">s${s.i + 1}</span>${s.v <= 7 ? 'Lv' + s.v : 'M' + (s.v - 7)}</span>`).join('')}
-        ${modPips.map((m) => `<span class="pip${m.hl ? ' hl' : ''}"><span class="lbl">mod</span>${m.lv || 0}</span>`).join('')}
+        ${modPips.map((m) => `<span class="pip${m.hl ? ' hl' : ''}"><span class="lbl">${m.tag}</span>${m.lv || 0}</span>`).join('')}
       </span>
-    </span></a>`;
+    </span></div>`;
+}
+
+$('cards').addEventListener('click', async (ev) => {
+  const b = ev.target.closest('.copy');
+  if (!b) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  if (await copyText(b.dataset.copy)) {
+    b.classList.add('done');
+    setTimeout(() => b.classList.remove('done'), 1200);
+  }
+});
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch { /* fall through */ }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
 }
