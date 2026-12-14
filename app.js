@@ -45,9 +45,13 @@ $('theme').addEventListener('click', () => {
   localStorage.setItem('ms-theme', next);
 });
 
-const CONCURRENCY = 5;
+const CONCURRENCY = 3;
+const BULK_MAX = 100;
 
 let pausedUntil = 0;
+let bulkOk = true;
+let bulkGap = 0;
+let bulkNextAt = 0;
 
 const rateLimitedFor = () => Math.max(0, pausedUntil - Date.now());
 
@@ -56,6 +60,41 @@ async function waitOutRateLimit() {
     if (S.abort) throw new Error('stopped');
     await new Promise((r) => setTimeout(r, Math.min(rateLimitedFor(), 500)));
   }
+}
+
+async function takeBulkSlot() {
+  for (;;) {
+    await waitOutRateLimit();
+    if (!bulkGap) return;
+    const wait = bulkNextAt - Date.now();
+    if (wait <= 0) { bulkNextAt = Date.now() + bulkGap; return; }
+    if (S.abort) throw new Error('stopped');
+    await new Promise((r) => setTimeout(r, Math.min(wait, 250)));
+  }
+}
+
+async function fetchBuilds(uids, operatorId) {
+  const out = new Map();
+  if (!uids.length) return out;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await takeBulkSlot();
+    if (S.abort) throw new Error('stopped');
+    const url = `${API}/roster/${encodeURIComponent(operatorId)}/bulk` +
+      `?uids=${uids.map(encodeURIComponent).join(',')}`;
+    const res = await fetch(url);
+    if (res.status === 429) {
+      const secs = Number(res.headers.get('retry-after')) || 60;
+      pausedUntil = Math.max(pausedUntil, Date.now() + secs * 1000);
+      bulkGap = 3000;
+      continue;
+    }
+    if (res.status === 404 || res.status === 405) { bulkOk = false; return null; }
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    for (const entry of await res.json()) out.set(entry.uid, entry);
+    for (const uid of uids) if (!out.has(uid)) out.set(uid, null);
+    return out;
+  }
+  throw new Error('rate limited');
 }
 
 async function fetchBuild(uid, operatorId) {
@@ -536,21 +575,54 @@ async function scanAll(e, opId, cap, my) {
     setStatus(`Reading builds… ${cursor.toLocaleString()}${total ? ' of ' + total.toLocaleString() : ''}${left}`);
   };
 
+  let lastTick = 0;
+  const tickSoon = () => {
+    const t = performance.now();
+    if (t - lastTick < 200) return;
+    lastTick = t;
+    tick();
+  };
+
+  const readOneByOne = async (uids) => {
+    for (const uid of uids) {
+      if (S.abort || my !== S.runId) return;
+      try { e.builds.set(uid, await fetchBuild(uid, opId)); }
+      catch { /* transient: leave unset so a later run retries it */ }
+      fetched++;
+      if (fetched % 8 === 0) tickSoon();
+    }
+  };
+
   const worker = async () => {
     for (;;) {
       if (S.abort || my !== S.runId) return;
-      if (cursor >= available()) {
+      const batch = [];
+      while (batch.length < BULK_MAX && cursor < available()) {
+        const uid = e.order[cursor++];
+        if (!e.builds.has(uid)) batch.push(uid);
+      }
+      if (!batch.length) {
+        if (cursor < available()) continue;
         if (ownersDone) return;
         await new Promise((r) => setTimeout(r, 100));
         continue;
       }
-      const uid = e.order[cursor++];
-      if (!e.builds.has(uid)) {
-        try { e.builds.set(uid, await fetchBuild(uid, opId)); }
-        catch { /* transient: leave unset so a later run retries it */ }
-        fetched++;
+      let done = false;
+      if (bulkOk) {
+        try {
+          const got = await fetchBuilds(batch, opId);
+          if (got) {
+            for (const [uid, rec] of got) e.builds.set(uid, rec);
+            fetched += batch.length;
+            done = true;
+          }
+        } catch (err) {
+          if (String(err && err.message) === 'stopped') return;
+        }
       }
-      if (cursor % 8 === 0) tick();
+      if (!done) await readOneByOne(batch);
+      if (S.abort || my !== S.runId) return;
+      tickSoon();
     }
   };
 
